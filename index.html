@@ -1,5 +1,6 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>LabDesk – Laboratory Management</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
@@ -51,21 +52,69 @@ svg text{fill:var(--m);font-size:10px}svg rect{fill:url(#gr)}
 header,main{padding-left:14px;padding-right:14px}main{padding-bottom:100px}h1{font-size:19px}}
 </style>
 </head><body>
-<div id="login"><div class="hero"><h1>🧪 LabDesk</h1><p>Workload, rosters, procurement and inventory – one clear dashboard for your lab.</p><ul><li>Fair, automatic duty rosters</li><li>Forecasts built from your history</li><li>One-click Excel and PDF reports</li></ul></div><div class="card lg"><h2>Welcome back</h2><p class="mu">Sign in to continue</p><label>Username<input id="lu" autocomplete="username"></label><label>Password<input id="lp" type="password" autocomplete="current-password"></label><button id="lb" style="width:100%">Sign in</button><p class="mu" id="le"></p><p class="mu">Admin: admin / admin123. Staff: first name in lowercase (e.g. kavita) / lab@123. Change passwords in the Admin tab.</p></div></div>
+<div id="login"><div class="hero"><h1>🧪 LabDesk</h1><p>Workload, rosters, procurement and inventory – one clear dashboard for your lab.</p><ul><li>Fair, automatic duty rosters</li><li>Forecasts built from your history</li><li>One-click Excel and PDF reports</li></ul></div><div class="card lg"><h2>Welcome back</h2><p class="mu">Sign in to continue</p><label>Email address<input id="lu" type="email" autocomplete="username" placeholder="you@example.com"></label><label>Password<input id="lp" type="password" autocomplete="current-password"></label><button id="lb" style="width:100%">Sign in</button><p class="mu" id="le"></p><p class="mu">Sign in with the email and password created for you by the LabDesk administrator.</p></div></div>
 <div id="app" hidden><aside id="side"><div class="brand">🧪 LabDesk<small>Laboratory management</small></div><nav id="nav"></nav></aside><div class="wrap"><header><h1 id="ptitle"></h1><span class="sp"></span><span id="who"></span><button class="b2 sm" id="bell">🔔 <span id="nc">0</span></button><button class="b2 sm" id="out">Sign out</button></header><div id="notes" hidden></div><main id="main"></main></div></div><div id="modal" hidden></div>
 <script>
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=new Date().toLocaleDateString('en-CA'),addD=(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
 const wk=d=>addD(d,-((new Date(d+'T00:00:00Z').getUTCDay()+6)%7)),sha=async s=>{try{return[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(b=>b.toString(16).padStart(2,'0')).join('')}catch(e){let a=3735928559,b=1103547991;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^a>>>16,2246822507)^Math.imul(b^b>>>13,3266489909);return 'f'+(a>>>0).toString(16)}};
 const TT=['Enzymes','Proteins','Lipids','Sugars','Electrolytes','Hormones'],PS=['HOD Sign','Dispatch No. Entry','Procurement Entry','Accounts Entry','Back to Procurement','Approved','Ordered','Shipped','Delivered','Cancelled'];
-let S,cur,db,tab='dash',st,KEY='labdesk1';
+const SUPABASE_URL='https://syjsgqccwyehvjbmdmg.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_53S6fImH2gDEsSEQPT3jrQ_5RfddrYP';
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+let S,cur,authUser,tab='dash',st,saveInFlight=false,realtimeChannel=null;
 const uid=()=>Math.random().toString(36).slice(2,9),isA=()=>cur.role=='admin';
-function save(){clearTimeout(st);st=setTimeout(async()=>{const j=JSON.stringify(S);try{localStorage.setItem(KEY,j)}catch(e){}try{await db?.doc('lab/state').set({json:j})}catch(e){}},400)}
+function save(){
+  clearTimeout(st);
+  st=setTimeout(async()=>{
+    if(!authUser||!S)return;
+    if(saveInFlight){save();return}
+    saveInFlight=true;
+    try{
+      const {error}=await supabaseClient.from('labdesk_state').update({payload:S,updated_at:new Date().toISOString(),updated_by:authUser.id}).eq('id','main');
+      if(error)throw error;
+    }catch(e){console.error('LabDesk save failed:',e);alert('Could not save to LabDesk cloud database: '+e.message)}
+    finally{saveInFlight=false}
+  },500);
+}
 const NAMES=['Om Prakash','Mini','Satwinder','Kavita','Kamal','Nidhi','Nisha','Pankaj','Sabeena','Neha','Bhavna','Bindiya','Jagriti','Ranjeet','Gagandeep','Chakit','Shiv','Kashish'];
-async function seed(){const h=await sha('admin123'),k=await sha('lab@123');return{v:3,users:[{id:'u1',user:'admin',name:'Lab Admin',role:'admin',pass:h,active:1},...NAMES.map((n,i)=>({id:'s'+(i+1),user:n.split(' ')[0].toLowerCase(),name:n,role:'staff',pass:k,active:1}))],tests:[],leaves:[],roster:{},hist:[],inv:[],proc:[]}}
-async function load(){try{const u=window.claude?.use&&await Promise.race([claude.use('db'),new Promise(r=>setTimeout(r,4000,null))]);db=u}catch(e){}
-try{if(db){const s=await db.doc('lab/state').get();if(s.exists)S=JSON.parse(s.data().json)}}catch(e){}
-if(!S)try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}if(S&&S.v==2){const n=await seed();S.users=n.users;S.leaves=[];S.roster={};S.hist=[];S.v=3;S.proc.forEach(p=>{if(p.status=='Requested')p.status='HOD Sign'});sample();save()}if(S&&S.v!==3)S=null;if(!S){S=await seed();sample();save()}}
+function emptyState(){return{v:4,users:NAMES.map((n,i)=>({id:'s'+(i+1),user:n.split(' ')[0].toLowerCase(),name:n,role:'staff',active:1})),tests:[],leaves:[],roster:{},hist:[],inv:[],proc:[]}}
+async function attachAuthProfile(user){
+  const {data:profile,error}=await supabaseClient.from('labdesk_profiles').select('user_id,display_name,username,role,active').eq('user_id',user.id).single();
+  if(error)throw new Error('Your Supabase account has no LabDesk profile, or the profile is inactive. Ask the administrator to check labdesk_profiles. '+error.message);
+  if(!profile.active)throw new Error('Your LabDesk account is inactive. Contact the administrator.');
+  authUser=user;
+  if(profile.role==='staff'){
+    let member=S.users.find(x=>x.auth_user_id===user.id||x.user===profile.username);
+    let changed=false;
+    if(!member){member={id:user.id,user:profile.username,name:profile.display_name,role:'staff',active:1};S.users.push(member);changed=true}
+    if(member.auth_user_id!==user.id||member.name!==profile.display_name){changed=true}
+    member.auth_user_id=user.id;member.user=profile.username;member.name=profile.display_name;member.role='staff';member.active=1;
+    cur=member;if(changed)save();
+  }else{
+    cur={id:user.id,name:profile.display_name,user:profile.username,role:'admin',active:1};
+  }
+}
+async function loadCloudState(){
+  const {data,error}=await supabaseClient.from('labdesk_state').select('payload').eq('id','main').single();
+  if(error)throw error;
+  if(data?.payload&&Object.keys(data.payload).length){S=data.payload;}
+  else{
+    S=emptyState();
+    const {error:writeError}=await supabaseClient.from('labdesk_state').update({payload:S,updated_at:new Date().toISOString(),updated_by:authUser.id}).eq('id','main');
+    if(writeError)throw writeError;
+  }
+  S.users=Array.isArray(S.users)?S.users:emptyState().users;
+  S.users=S.users.filter(u=>u.user!=='admin').map(({pass,...u})=>u);
+  S.tests=S.tests||[];S.leaves=S.leaves||[];S.roster=S.roster||{};S.hist=S.hist||[];S.inv=S.inv||[];S.proc=S.proc||[];
+}
+function subscribeToCloud(){
+  if(realtimeChannel)supabaseClient.removeChannel(realtimeChannel);
+  realtimeChannel=supabaseClient.channel('labdesk-state-sync').on('postgres_changes',{event:'UPDATE',schema:'public',table:'labdesk_state',filter:'id=eq.main'},payload=>{
+    if(!authUser||payload.new.updated_by===authUser.id)return;
+    if(payload.new.payload){S=payload.new.payload;S.users=S.users||[];S.tests=S.tests||[];S.leaves=S.leaves||[];S.roster=S.roster||{};S.hist=S.hist||[];S.inv=S.inv||[];S.proc=S.proc||[];go(tab)}
+  }).subscribe();
+}
 // ---------- UI helpers
 function tbl(host,c){host.innerHTML=`<div class=bar><input class=s placeholder="Search records…">${c.fs?`<select class=f><option value="">All ${c.fs[2]||'statuses'}</option>${c.fs[1].map(o=>`<option>${o}</option>`).join('')}</select>`:''}</div><div class=tw></div>`;
 const w=host.querySelector('.tw'),s=host.querySelector('.s'),f=host.querySelector('.f');
@@ -77,9 +126,10 @@ $('#cx').onclick=()=>m.hidden=true;$('#sv').onclick=()=>{const o={};fs.forEach(f
 const tag=(t,c='')=>`<span class="tag ${c}">${esc(t)}</span>`,nm=id=>S.users.find(u=>u.id==id)?.name||'— Unfilled',staff=()=>S.users.filter(u=>u.role=='staff'&&u.active);
 const upd=(arr,o,id)=>{const i=arr.findIndex(x=>x.id==id);if(i<0)arr.push({id:uid(),...o});else Object.assign(arr[i],o);save();go(tab)},del=(arr,id)=>{if(confirm('Delete this record?')){arr.splice(arr.findIndex(x=>x.id==id),1);save();go(tab)}};
 const btn=(l,f,c='')=>`<button class="sm ${c}" onclick="${f}">${l}</button>`;
-async function dl(name,head,rows,fmt){try{const D=await claude.use('downloads');if(!D)return alert('Downloads are not available in this view.');
-if(fmt=='xlsx'){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([head,...rows]),'Report');await D.save({filename:name+'.xlsx',data:XLSX.write(wb,{type:'array',bookType:'xlsx'})})}
-else{const d=new jspdf.jsPDF();d.text(name+' – '+today,14,15);d.autoTable({head:[head],body:rows,startY:20,styles:{fontSize:8}});await D.save({filename:name+'.pdf',data:d.output('arraybuffer')})}}catch(e){if(e&&e.code!='declined')alert('Export failed: '+(e.message||e))}}
+async function dl(name,head,rows,fmt){try{
+if(fmt=='xlsx'){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([head,...rows]),'Report');XLSX.writeFile(wb,name+'.xlsx')}
+else{const d=new jspdf.jsPDF();d.text(name+' – '+today,14,15);d.autoTable({head:[head],body:rows,startY:20,styles:{fontSize:8}});d.save(name+'.pdf')}
+}catch(e){alert('Export failed: '+(e.message||e))}}
 // ---------- Dashboard
 const agg=p=>{const m={};S.tests.forEach(t=>{const k=p=='Daily'?t.d:p=='Weekly'?wk(t.d):p=='Monthly'?t.d.slice(0,7):t.d.slice(0,4);m[k]=(m[k]||0)+t.n});return Object.entries(m).sort()};
 function fc(){const w=agg('Weekly').filter(x=>x[0]<wk(today)).slice(-12).map(x=>x[1]),n=w.length;if(n<3)return null;const mx=(n-1)/2,my=w.reduce((a,b)=>a+b)/n;let sx=0,sy=0;w.forEach((y,i)=>{sx+=(i-mx)*(y-my);sy+=(i-mx)**2});const b=sx/sy,a=my-b*mx;return{b,v:Array.from({length:13},(_,i)=>Math.max(0,Math.round(a+b*(n+i))))}}
@@ -161,9 +211,9 @@ function rep(){const T=['Workload','Staff duties','Leaves','Procurement','Invent
 const g=()=>data($('#rt').value,$('#rf').value,$('#rto').value),show=()=>{const[h,r]=g();$('#ro').innerHTML=`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.slice(0,200).map(x=>`<tr>${x.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')||'<tr><td class=mu>No data in range</td></tr>'}</table><p class=mu>${r.length} rows</p>`};
 $('#rx').onclick=show;$('#re').onclick=()=>{const[h,r]=g();dl($('#rt').value.replace(' ','_')+'_'+today,h,r,'xlsx')};$('#rp').onclick=()=>{const[h,r]=g();dl($('#rt').value.replace(' ','_')+'_'+today,h,r,'pdf')};show()}
 // ---------- Admin
-function admin(){$('#main').innerHTML=`<div class=card><div class=bar><h2 style="flex:1">Users & access</h2>${btn('+ Add user','addU()')}</div><div id=ut></div></div><div class=card><h2>Data</h2><p class=mu>Data is saved automatically. Sign-in is an in-page access control for convenience, not a substitute for server-side security: do not store patient identifiers here.</p>${btn('Clear demo data',"if(confirm('Remove all tests, inventory, procurement, rosters and leaves?')){Object.assign(S,{tests:[],inv:[],proc:[],roster:{},leaves:[],hist:[]});save();admin()}",'d')}</div>`;
-tbl($('#ut'),{rows:S.users,cols:[['Name',r=>esc(r.name)],['Username',r=>esc(r.user)],['Role',r=>tag(r.role)],['Active',r=>r.active?'Yes':'No']],acts:r=>btn('Edit',`addU('${r.id}')`,'b2')+(r.id!=cur.id?btn('Del',`del(S.users,'${r.id}')`,'d'):'')})}
-function addU(id){const r=S.users.find(x=>x.id==id)||{role:'staff',active:1};form(id?'Edit user':'Add user',[{k:'name',l:'Full name'},{k:'user',l:'Username'},{k:'role',l:'Role',o:['staff','admin']},{k:'pw',l:id?'New password (blank = keep)':'Password',t:'password'}],r,async o=>{if(!o.name||!o.user||(!id&&!o.pw))return alert('Name, username and password are required');if(S.users.some(u=>u.user==o.user&&u.id!=id))return alert('Username taken');const x={name:o.name,user:o.user.toLowerCase(),role:o.role};if(o.pw)x.pass=await sha(o.pw);if(!id)x.active=1;upd(S.users,x,id)})}
+function admin(){$('#main').innerHTML=`<div class=card><div class=bar><h2 style="flex:1">Staff directory</h2>${btn('+ Add staff','addU()')}</div><p class=mu>Login accounts and Admin/Staff permissions are managed in Supabase Authentication and labdesk_profiles. This list is used for duty rosters and leave assignments.</p><div id=ut></div></div><div class=card><h2>Data</h2><p class=mu>Operational records are stored in the shared Supabase database. Do not enter patient names, identifiers, reports or other clinical data in this version.</p>${btn('Clear demo data',"if(confirm('Remove all tests, inventory, procurement, rosters and leaves?')){Object.assign(S,{tests:[],inv:[],proc:[],roster:{},leaves:[],hist:[]});save();admin()}",'d')}</div>`;
+tbl($('#ut'),{rows:S.users,cols:[['Name',r=>esc(r.name)],['Roster username',r=>esc(r.user)],['Active',r=>r.active?'Yes':'No']],acts:r=>btn('Edit',`addU('${r.id}')`,'b2')+(r.id!=cur.id?btn('Del',`del(S.users,'${r.id}')`,'d'):'')})}
+function addU(id){const r=S.users.find(x=>x.id==id)||{role:'staff',active:1};form(id?'Edit staff member':'Add staff member',[{k:'name',l:'Full name'},{k:'user',l:'Roster username (lowercase, no spaces)'}],r,o=>{if(!o.name||!o.user)return alert('Name and roster username are required');const username=o.user.toLowerCase().trim().replace(/\s+/g,'');if(S.users.some(u=>u.user==username&&u.id!=id))return alert('Roster username already exists');const x={name:o.name,user:username,role:'staff',active:r.active??1};upd(S.users,x,id)})}
 // ---------- Shell
 const V={dash,roster,proc,inv,rep,admin},IC={dash:'📊',roster:'📅',proc:'🚚',inv:'📦',rep:'📑',admin:'🛡️'},TN={dash:'Dashboard',roster:'Duty Roster',proc:'Procurement',inv:'Inventory',rep:'Reports',admin:'Admin'};
 function notes(){const n=[];S.inv.forEach(i=>{if(i.stock<=i.min)n.push(`Low stock: ${i.name} (${i.stock} left, min ${i.min})`);else if(i.use&&i.stock/i.use<3)n.push(`Reorder soon: ${i.name} – ${(i.stock/i.use).toFixed(1)} months of cover`)});
@@ -171,8 +221,27 @@ S.proc.forEach(p=>{const f=procFlag(p);if(f)n.push(`${p.item}: ${p.exp<today?'de
 S.leaves.filter(l=>l.uid==cur.id&&l.status!='Pending').slice(-2).forEach(l=>n.push(`Your leave ${l.from} was ${l.status.toLowerCase()}`));$('#nc').textContent=n.length;$('#notes').innerHTML='<b>Notifications</b>'+(n.map(x=>`<p>• ${esc(x)}</p>`).join('')||'<p class=mu>All clear</p>')}
 function go(t){tab=t;$('#nav').innerHTML=Object.keys(TN).filter(k=>k!='admin'||isA()).map(k=>`<button data-t=${k} class="${k==t?'on':''}"><b>${IC[k]}</b><span>${TN[k]}</span></button>`).join('');$('#nav').onclick=e=>{const b=e.target.closest('button');b&&go(b.dataset.t)};notes();$('#ptitle').textContent=TN[t];V[t]()}
 function start(){$('#login').hidden=true;$('#app').hidden=false;$('#who').textContent=cur.name+' · '+cur.role;go('dash')}
-$('#bell').onclick=()=>$('#notes').hidden=!$('#notes').hidden;$('#out').onclick=()=>{try{sessionStorage.removeItem('ld')}catch(e){}location.reload()};
-async function login(){try{if(!S)return $('#le').textContent='Still loading – try again in a moment';const h=await sha($('#lp').value),u=S.users.find(x=>x.user==$('#lu').value.trim().toLowerCase()&&x.pass==h);if(!u)return $('#le').textContent='Invalid username or password';cur=u;try{sessionStorage.setItem('ld',u.id)}catch(e){}start()}catch(e){$('#le').textContent='Sign-in error: '+e.message}}
-$('#lb').onclick=login;$('#lp').onkeydown=e=>{if(e.key=='Enter')login()};
-(async()=>{try{await load()}catch(e){$('#le').textContent='Startup error: '+e.message}if(!S)try{S=await seed()}catch(e){$('#le').textContent='Startup error: '+e.message}let s;try{s=sessionStorage.getItem('ld')}catch(e){}const u=S.users.find(x=>x.id==s);if(u){cur=u;start()}})();
+$('#bell').onclick=()=>$('#notes').hidden=!$('#notes').hidden;
+$('#out').onclick=async()=>{await supabaseClient.auth.signOut();location.reload()};
+async function login(){
+  $('#lb').disabled=true;$('#le').textContent='Signing in…';
+  try{
+    const {data,error}=await supabaseClient.auth.signInWithPassword({email:$('#lu').value.trim(),password:$('#lp').value});
+    if(error)throw error;
+    authUser=data.user;
+    S=emptyState();
+    await loadCloudState();
+    await attachAuthProfile(authUser);
+    subscribeToCloud();
+    start();
+  }catch(e){$('#le').textContent='Sign-in failed: '+(e.message||e);await supabaseClient.auth.signOut()}
+  finally{$('#lb').disabled=false}
+}
+$('#lb').onclick=login;$('#lp').onkeydown=e=>{if(e.key==='Enter')login()};$('#lu').onkeydown=e=>{if(e.key==='Enter')login()};
+(async()=>{
+  try{
+    const {data,error}=await supabaseClient.auth.getSession();if(error)throw error;
+    if(data.session){authUser=data.session.user;S=emptyState();await loadCloudState();await attachAuthProfile(authUser);subscribeToCloud();start()}
+  }catch(e){$('#le').textContent='Startup error: '+(e.message||e)}
+})();
 </script></body></html>
